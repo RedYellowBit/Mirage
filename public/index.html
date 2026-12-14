@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mirage Bank</title>
+<style>
+  :root{--navy:#070c1b;--card:#0f172e;--card-2:#131d3b;--border:#26355d;--text:#e6edf8;--muted:#94a3c4;--blue:#3b82f6;--violet:#7c3aed}
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,sans-serif;background:radial-gradient(circle at top right,rgba(124,58,237,.16),transparent 42%),radial-gradient(circle at top left,rgba(37,99,235,.16),transparent 40%),var(--navy);color:var(--text);max-width:760px;margin:32px auto;padding:0 18px;line-height:1.5;min-height:100vh}
+  h1{font-size:1.75rem;margin:0 0 18px;background:linear-gradient(90deg,#e6edf8,#93c5fd,#c4b5fd);-webkit-background-clip:text;color:transparent;letter-spacing:-.02em}
+  h2,h3{margin:0 0 12px;font-weight:600;color:#f1f5ff}
+  h2{font-size:1.25rem} h3{font-size:1.05rem;color:#c7d2fe}
+  section{background:linear-gradient(180deg,var(--card),var(--card-2));border:1px solid var(--border);border-radius:14px;padding:18px 20px;margin:14px 0;box-shadow:0 10px 30px rgba(3,7,18,.45)}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  input,button{font:inherit;padding:9px 13px;border-radius:9px;border:1px solid #334572;background:#091024;color:var(--text);outline:none;transition:border-color .15s,transform .1s,opacity .15s}
+  input{flex:1 1 160px}
+  input:focus{border-color:#60a5fa;box-shadow:0 0 0 2px rgba(96,165,250,.2)}
+  button{background:linear-gradient(135deg,var(--blue),var(--violet));border:0;color:#fff;font-weight:500;cursor:pointer}
+  button:hover{opacity:.93} button:active{transform:translateY(1px)}
+  button.sec{background:#162244;border:1px solid #364b82;color:#dbeafe}
+  code{background:#091024;border:1px solid var(--border);padding:4px 8px;border-radius:6px;color:#c4b5fd;font-size:.9rem}
+  pre{white-space:pre-wrap;word-break:break-all;background:#080e20;border:1px solid #1f2d52;border-radius:10px;padding:10px 12px;margin:10px 0 0;font-size:.86rem;color:#cbd5f5}
+  pre:empty{display:none}
+  details{margin-top:12px;color:var(--muted)}
+  summary{cursor:pointer;font-size:.92rem;margin-bottom:8px}
+  #bal{font-size:1.9rem;margin:4px 0 14px;color:#93c5fd}
+  #acc{font-size:.95rem;color:var(--muted);font-weight:500;margin-left:6px}
+  #log,#risk{padding:9px 12px;border-radius:9px;background:#091024;border:1px solid var(--border);margin:8px 0;font-size:.92rem}
+  #risk[data-level="HIGH"]{border-color:#f59e0b;color:#fde68a}
+  #risk[data-level="CRITICAL"]{border-color:#ef4444;background:rgba(127,29,29,.25);color:#fecaca}
+  #alert{background:linear-gradient(135deg,rgba(185,28,28,.85),rgba(109,40,217,.55));border-color:#ef4444;color:#fff}
+  #alert button{margin-top:10px;background:#091024;border:1px solid rgba(255,255,255,.3)}
+  #msg{min-height:1.4em;color:#a5b4fc;font-size:.94rem;margin:10px 4px}
+  .hide{display:none}
+</style>
+<h1>Mirage Bank</h1>
+<section id="auth">
+  <div class="row">
+    <input id="user" placeholder="username"><button id="reg">Register passkey</button><button id="login">Log in</button>
+  </div>
+  <details><summary>Demo: use a stolen token</summary><div class="row"><input id="stolen" placeholder="paste token"><button id="use" class="sec">Enter</button></div></details>
+</section>
+<div id="app" class="hide">
+  <section><h2>Account <span id="acc"></span></h2><div id="bal"></div>
+    <div class="row"><button id="stmt" class="sec">Statement</button></div><pre id="lines"></pre>
+    <div class="row" style="margin-top:12px"><input id="to" placeholder="send to"><input id="amt" placeholder="amount" type="number"><button id="send">Transfer</button></div>
+  </section>
+  <section><h3>Documents</h3>
+    <div class="row"><code>admin-passwords.txt</code><button id="doc" class="sec">Open</button></div>
+    <pre id="docContent"></pre>
+  </section>
+  <section><button id="copy" class="sec">Demo: copy my session token</button></section>
+  <div id="console" class="hide">
+    <section id="alert" class="hide"><b>ALERT: your session token is being used elsewhere. The thief is in a decoy.</b><br><button id="kill">Kill stolen session</button></section>
+    <section><h3>Security console</h3><div id="log"></div><div id="risk"></div><pre id="events"></pre><div class="row" style="margin-top:10px"><button id="rep">Generate incident report</button><button id="repJson" class="sec">Download JSON report</button></div><pre id="report"></pre></section>
+  </div>
+</div>
+<p id="msg"></p>
+<script src="/webauthn/index.umd.min.js"></script>
+<script src="app.js"></script>
