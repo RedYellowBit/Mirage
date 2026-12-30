@@ -1,3 +1,4 @@
+import { ExpiringStore, acceptOnce } from './lifecycle.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -39,8 +40,8 @@ app.use(express.static('public'));
 app.use('/webauthn', express.static('node_modules/@simplewebauthn/browser/dist/bundle'));
 
 // ---- passkey register / login ----
-const challenges = new Map();   // username -> challenge
-const sessions = new Map();     // token -> { user, key, nonces }
+const challenges = new ExpiringStore(120000, 1024);
+const sessions = new ExpiringStore(30 * 60000, 256);
 const clean = n => String(n || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
 
 app.post('/auth/register-options', async (req, res) => {
@@ -49,14 +50,13 @@ app.post('/auth/register-options', async (req, res) => {
   if (load().users[user]) return res.status(400).json({ error: 'Username taken, use Log in' });
   const options = await wa.generateRegistrationOptions({ rpName: 'Mirage Bank', rpID: RP, userName: user,
     authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' } });
-  challenges.set(user, options.challenge);
+  if (!challenges.set('register:' + user, options.challenge)) return res.status(503).json({ error: 'Try again later' });
   res.json(options);
 });
 app.post('/auth/register', async (req, res) => {
   const user = clean(req.body.username);
   try {
-    const r = await wa.verifyRegistrationResponse({ response: req.body.response, expectedChallenge: challenges.get(user), expectedOrigin: ORIGIN, expectedRPID: RP });
-    challenges.delete(user);
+    const r = await wa.verifyRegistrationResponse({ response: req.body.response, expectedChallenge: challenges.take('register:' + user), expectedOrigin: ORIGIN, expectedRPID: RP });
     const db = load();
     if (!r.verified || db.users[user]) throw new Error();
     const c = r.registrationInfo.credential;
@@ -70,23 +70,24 @@ app.post('/auth/login-options', async (req, res) => {
   const user = clean(req.body.username), box = load().users[user];
   if (!box) return res.status(400).json({ error: 'Unknown user, register first' });
   const options = await wa.generateAuthenticationOptions({ rpID: RP, userVerification: 'required', allowCredentials: [{ id: open(box).id }] });
-  challenges.set(user, options.challenge);
+  if (!challenges.set('login:' + user, options.challenge)) return res.status(503).json({ error: 'Try again later' });
   res.json(options);
 });
 app.post('/auth/login', async (req, res) => {
   const user = clean(req.body.username);
   try {
-    const db = load(), c = open(db.users[user]);
-    const r = await wa.verifyAuthenticationResponse({ response: req.body.response, expectedChallenge: challenges.get(user), expectedOrigin: ORIGIN, expectedRPID: RP,
+    const original = load().users[user], c = open(original);
+    const r = await wa.verifyAuthenticationResponse({ response: req.body.response, expectedChallenge: challenges.take('login:' + user), expectedOrigin: ORIGIN, expectedRPID: RP,
       credential: { id: c.id, publicKey: Buffer.from(c.publicKey, 'base64'), counter: c.counter } });
-    challenges.delete(user);
     if (!r.verified) throw new Error();
+    const db = load();
+    if (JSON.stringify(db.users[user]) !== JSON.stringify(original)) throw new Error();
     db.users[user] = seal({ ...c, counter: r.authenticationInfo.newCounter });
     save(db);
     // bind this session to the browser's non-exportable signing key
     const key = await crypto.webcrypto.subtle.importKey('jwk', req.body.publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
     const token = crypto.randomBytes(24).toString('hex');
-    sessions.set(token, { user, key, nonces: new Set() });
+    if (!sessions.set(token, { user, key, nonces: new Map() })) return res.status(503).json({ error: 'Try again later' });
     logEvent(user, 'Logged in with passkey');
     res.json({ token });
   } catch { res.status(401).json({ error: 'Login failed' }); }
@@ -98,10 +99,11 @@ async function guard(req, res, next) {
   if (!s) return res.status(401).json({ error: 'Session ended' });
   const ts = req.get('x-time'), nonce = req.get('x-nonce'), sig = req.get('x-sig');
   let genuine = false;
-  if (sig && nonce && Math.abs(Date.now() - ts) < 30000 && !s.nonces.has(nonce)) {
+  if (sig) {
     const msg = [req.method, req.originalUrl, ts, nonce, sha(req.raw || ''), token].join('\n');
-    genuine = await crypto.webcrypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, s.key, Buffer.from(sig, 'base64'), Buffer.from(msg));
-    if (genuine) s.nonces.add(nonce);
+    genuine = await acceptOnce(s.nonces, nonce, ts, () =>
+      crypto.webcrypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, s.key, Buffer.from(sig, 'base64'), Buffer.from(msg)));
+    if (sessions.get(token) !== s) return res.status(401).json({ error: 'Session ended' });
   }
   req.session = s; req.token = token; req.genuine = genuine;
   next();
@@ -184,8 +186,7 @@ app.post('/api/report', guard, owner, async (req, res) => {
 });
 app.post('/api/kill', guard, owner, (req, res) => {
   const token = crypto.randomBytes(24).toString('hex');
-  sessions.delete(req.token);            // stolen token dies
-  sessions.set(token, req.session);      // real user gets a new one
+  if (!sessions.rotate(req.token, token)) return res.status(401).json({ error: 'Session ended' });
   logEvent(req.session.user, 'Owner killed the stolen session');
   res.json({ token });
 });

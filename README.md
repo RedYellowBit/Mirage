@@ -65,18 +65,24 @@ $env:GEMINI_API_KEY="your-key"; npm start
 6. Check Browser 1. The Security console shows the alert, the verified audit log count, and the rule-based risk score (`HIGH` for missing signatures, `CRITICAL` for opening `admin-passwords.txt` or trying a transfer).
 7. Generate or download the JSON incident report, then click **Kill stolen session** to invalidate the stolen token and issue a fresh one to Browser 1.
 
+## Session checks
+
+Run npm test with Node 24 after npm ci. Tests simulate concurrent signature checks, clock skew, challenge consumption and session rotation. Registration and login each allow one outstanding challenge per username for two minutes. Sessions expire after 30 minutes even after rotation. Reload and sign in again when a session ends.
+
+The server bounds outstanding challenges (1024), sessions (256) and recent nonces per session (4096). At nonce capacity signed requests follow the decoy path until entries expire. This demo assumes one process. Concurrent logins with a stale credential record must retry.
+
 ## Honest limits
 
 - This is a prototype only. Users and logs are saved in local JSON files (`db.json` and `keys.json`), and active sessions stay in memory.
 - Passkey login and per-request signing are not post-quantum. Only stored records, audit log entries, and report signatures use post-quantum cryptography.
-- There is no session expiry, no rate limiting, and no HTTPS setup (`localhost` only).
+- There is no per-client rate limiting or HTTPS setup (`localhost` only).
 - The decoy account and honeytoken (`admin-passwords.txt`) run on the same server as the real application.
 
 ## What we plan next
 
-- Add session expiry, token rotation schedules, and rate limiting.
+- Add token rotation schedules, and rate limiting.
 - Move user records, sessions, and audit logs out of local JSON files into persistent storage.
 - Isolate the decoy environment from the main application server.
-- Add automated tests for passkey flows, replay checks, and honeytoken alerts.
+- Add automated tests for passkey flows and honeytoken alerts.
 
 We built Mirage at a hackathon with help from AI tools.
