@@ -85,9 +85,9 @@ The server bounds outstanding challenges (1024), sessions (256) and recent nonce
 ## What we plan next
 
 - Add token rotation schedules, and rate limiting.
-- Move user records, sessions, and audit logs out of local JSON files into persistent storage.
+- Move user records, and audit logs out of local JSON files into persistent storage.
 - Isolate the decoy environment from the main application server.
-- Add automated tests for passkey flows and honeytoken alerts.
+- Add automated tests for honeytoken alerts.
 
 We built Mirage at a hackathon with help from AI tools.
 
@@ -97,3 +97,14 @@ We built Mirage at a hackathon with help from AI tools.
 Run Node 24 with npm ci and npm test. Keep the application root as the working directory. Configure the hosting proxy to redirect HTTP to HTTPS. Set NODE_ENV to production, MIRAGE_ORIGIN to the exact public HTTPS origin without a trailing slash and MIRAGE_DATA_DIR to an absolute, owner-only directory outside the app and public web root (mode 0700). The server uses IP or HOST and PORT from the site configuration. WebAuthn binds to the configured hostname. Use one stable domain and one Node process. Start with npm start and check /health before testing in a browser.
 
 The process writes keys once and replaces the local database via a temporary file. Keep the private directory on persistent disk and protect backups. Never commit or serve these files. Restarting ends active sessions. A shared cap of 300 POST requests per minute and a 5 MB record limit bound this small demo. It has no availability guarantee. External report generation is disabled in hosted mode. Use fictional data only.
+
+## Threat model and browser regression
+
+The simulated attacker has copied a bearer token but cannot use the owner's browser signing key. A valid token without a fresh signature reaches the decoy. An expired or revoked token gets HTTP 401. This boundary assumes trustworthy page scripts, the TLS endpoint and the host. Same-origin malicious code could request signatures. A host compromise can expose stored keys, and local audit verification cannot detect replacement of the whole store with a valid older snapshot.
+
+With Chrome installed, run these commands after npm ci. The test starts a temporary localhost server on port 19482 with synthetic data and a virtual authenticator. It races identical login responses and signed account requests, checks the decoy, rotation and audit status, then advances the server clock to test expiry. It does not verify hardware or a public relying party.
+
+```sh
+npm install --no-save --package-lock=false playwright-core
+node checks/browser.cjs
+```
