@@ -8,21 +8,25 @@ When a request arrives without a valid browser signature, we route it to a decoy
 Passkeys protect login well, so an attacker cannot easily sign in as you.
 Once you log in, most apps trust the session token on every request.
 If someone steals that token, they can use your session without logging in again.
-We built Mirage so a stolen token alone only opens a fake view while the real owner stays safe and gets alerted.
+We built Mirage so a stolen token alone only opens a fake view while the owner can review recorded events.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    U[Real user] -->|Passkey login| S[Session token and browser signing key]
-    S --> C{Mirage check: valid signature, fresh, not reused?}
-    H[Attacker with stolen token] --> C
-    C -->|Yes| R[Real account]
-    C -->|No| D[Decoy account and fake files]
-    D --> L[Encrypted and signed audit log]
-    L --> A[Risk score and incident report]
-    A --> O[Owner gets alert and kills session]
+  Browser[Browser passkey] --> Challenge[Consume login challenge]
+  Challenge --> Session[Bind session to public key]
+  Session --> Check{Live session?}
+  Check -->|No| Deny[401]
+  Check -->|Yes| Verify{Fresh signature and unused nonce?}
+  Verify -->|Yes| Owner[Owner actions]
+  Verify -->|No| Decoy[Decoy or hidden console]
+  Decoy --> Audit[(Signed encrypted event log)]
+  Owner -->|Rotate| Revoke[Invalidate old token]
+  Revoke --> Audit
 ```
+
+A session is process-local. The record file and key file must survive restarts together. The simulated accounts never move money.
 
 After passkey login, the browser creates a non-exportable ECDSA P-256 key pair and sends the public key to the server.
 Every API request sends the session token, a timestamp, a unique nonce, and an ECDSA signature over the request.
@@ -75,7 +79,7 @@ The server bounds outstanding challenges (1024), sessions (256) and recent nonce
 
 - This is a prototype only. Users and logs are saved in local JSON files (`db.json` and `keys.json`), and active sessions stay in memory.
 - Passkey login and per-request signing are not post-quantum. Only stored records, audit log entries, and report signatures use post-quantum cryptography.
-- There is no per-client rate limiting or HTTPS setup (`localhost` only).
+- The hosted demo has a shared request ceiling. It needs a TLS proxy and has no per-client rate limit.
 - The decoy account and honeytoken (`admin-passwords.txt`) run on the same server as the real application.
 
 ## What we plan next
@@ -86,3 +90,10 @@ The server bounds outstanding challenges (1024), sessions (256) and recent nonce
 - Add automated tests for passkey flows and honeytoken alerts.
 
 We built Mirage at a hackathon with help from AI tools.
+
+
+## Single-process HTTPS demo
+
+Run Node 24 with npm ci and npm test. Keep the application root as the working directory. Configure the hosting proxy to redirect HTTP to HTTPS. Set NODE_ENV to production, MIRAGE_ORIGIN to the exact public HTTPS origin without a trailing slash and MIRAGE_DATA_DIR to an absolute, owner-only directory outside the app and public web root (mode 0700). The server uses IP or HOST and PORT from the site configuration. WebAuthn binds to the configured hostname. Use one stable domain and one Node process. Start with npm start and check /health before testing in a browser.
+
+The process writes keys once and replaces the local database via a temporary file. Keep the private directory on persistent disk and protect backups. Never commit or serve these files. Restarting ends active sessions. A shared cap of 300 POST requests per minute and a 5 MB record limit bound this small demo. It has no availability guarantee. External report generation is disabled in hosted mode. Use fictional data only.

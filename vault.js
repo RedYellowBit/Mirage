@@ -1,3 +1,4 @@
+import { privateFiles } from './config.js';
 // Post-quantum vault: ML-KEM-768 + X25519 wraps a fresh AES-256-GCM key per record; ML-DSA-65 signs the log.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -6,11 +7,12 @@ import { ml_dsa65 as dsa } from '@noble/post-quantum/ml-dsa.js';
 
 const b64 = u => Buffer.from(u).toString('base64');
 const un = s => new Uint8Array(Buffer.from(s, 'base64'));
-const KEYFILE = 'keys.json'; // private keys live OUTSIDE the database
+const { keys: KEYFILE, db } = privateFiles(); // private keys live OUTSIDE the database
 
 if (!fs.existsSync(KEYFILE)) {
+  if (fs.existsSync(db)) throw Error('Missing key file for existing data');
   const k = kem.keygen(), d = dsa.keygen();
-  fs.writeFileSync(KEYFILE, JSON.stringify({ kemPub: b64(k.publicKey), kemSec: b64(k.secretKey), dsaPub: b64(d.publicKey), dsaSec: b64(d.secretKey) }));
+  fs.writeFileSync(KEYFILE, JSON.stringify({ kemPub: b64(k.publicKey), kemSec: b64(k.secretKey), dsaPub: b64(d.publicKey), dsaSec: b64(d.secretKey) }), { mode:0o600, flag:'wx' });
 }
 const K = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(KEYFILE))).map(([n, v]) => [n, un(v)]));
 

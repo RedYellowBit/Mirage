@@ -1,3 +1,4 @@
+import { config, privateFiles } from './config.js';
 import { ExpiringStore, acceptOnce } from './lifecycle.js';
 import express from 'express';
 import crypto from 'node:crypto';
@@ -5,12 +6,18 @@ import fs from 'node:fs';
 import * as wa from '@simplewebauthn/server';
 import { seal, open, sign, verify } from './vault.js';
 
-const PORT = 3000, ORIGIN = `http://localhost:${PORT}`, RP = 'localhost';
+const { port: PORT, origin: ORIGIN, rp: RP } = config;
+const { db: DB } = privateFiles();
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 
 // ---- database: a JSON file holding only encrypted records ----
-const load = () => fs.existsSync('db.json') ? JSON.parse(fs.readFileSync('db.json')) : { users: {}, log: [] };
-const save = db => fs.writeFileSync('db.json', JSON.stringify(db, null, 2));
+const load = () => fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB)) : { users: {}, log: [] };
+const save = db => {
+  const payload = JSON.stringify(db);
+  if (config.hosted && Buffer.byteLength(payload) > 5_000_000) throw Error('Demo storage full');
+  fs.writeFileSync(DB + '.tmp', payload, { mode: 0o600, flush:true });
+  fs.renameSync(DB + '.tmp', DB);
+};
 
 // ---- signed, hash-chained audit log ----
 const entryHash = e => sha(e.prev + JSON.stringify(e.box));
@@ -35,6 +42,25 @@ function checkLog() {
 const eventsFor = user => load().log.flatMap(e => { try { const x = open(e.box); return x.user === user ? [x] : []; } catch { return []; } });
 
 const app = express();
+app.disable('x-powered-by');
+let windowUntil = 0, remaining = 0;
+app.use((req,res,next) => {
+  res.set('X-Content-Type-Options','nosniff');
+  res.set('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+  if (req.method === 'POST') {
+    res.set('Cache-Control','no-store');
+    if (config.hosted) {
+      if (req.get('origin') !== ORIGIN) return res.sendStatus(403);
+      if (Date.now() >= windowUntil) {
+        windowUntil = Date.now() + 60000;
+        remaining = 300;
+      }
+      if (--remaining < 0) return res.status(429).json({ error:'Demo busy. Retry in a minute.' });
+    }
+  }
+  next();
+});
+app.get('/health', (_req,res) => res.json({ok:true}));
 app.use(express.json({ verify: (req, _res, buf) => { req.raw = buf.toString(); } }));
 app.use(express.static('public'));
 app.use('/webauthn', express.static('node_modules/@simplewebauthn/browser/dist/bundle'));
@@ -169,7 +195,7 @@ app.post('/api/report', guard, owner, async (req, res) => {
   const actions = ev.map(e => e.action.replace('ATTACKER: ', ''));
   let report = `Stolen session token used ${ev.length} time(s), ${speed}.\nActions: ${[...new Set(actions)].join(', ')}.\nAdvice: kill the session, check how the token leaked, review this device.`;
   let source = 'Rule-based report';
-  if (process.env.GEMINI_API_KEY) {
+  if (!config.hosted && process.env.GEMINI_API_KEY) {
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL || 'gemini-flash-latest'}:generateContent`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY }, signal: AbortSignal.timeout(15000),
@@ -191,4 +217,5 @@ app.post('/api/kill', guard, owner, (req, res) => {
   res.json({ token });
 });
 
-app.listen(PORT, '127.0.0.1', () => console.log(`Mirage running at ${ORIGIN}`));
+app.use((_error, _req, res, _next) => res.status(503).json({error:'Demo unavailable'}));
+app.listen(PORT, config.host, () => console.log(`Mirage running at ${ORIGIN}`));
